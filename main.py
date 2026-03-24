@@ -1,60 +1,57 @@
-# Importing required modules
-from langchain_core.messages import HumanMessage   # For handling user messages
-from langchain_openai import ChatOpenAI           # OpenAI chat model
-from langchain.tools import tool                  # Decorator to define tools
-from langgraph.prebuilt import create_react_agent # To create ReAct agent
-from dotenv import load_dotenv                    # To load environment variables
+from fastapi import FastAPI
+from pydantic import BaseModel
+from langchain_core.messages import HumanMessage
+from langchain_openai import ChatOpenAI
+from langchain.tools import tool
+from langgraph.prebuilt import create_react_agent
+from dotenv import load_dotenv
 
-# Load environment variables from .env file (like API keys)
 load_dotenv()
 
-# Define a calculator tool
+app = FastAPI()
+
+# Request body structure
+class ChatRequest(BaseModel):
+    message: str
+
+# Tools
 @tool
 def calculator(a: float, b: float) -> str:
-    """Useful for performing basic arithmetic calculations with numbers"""
-    print("Tool has been called.")  # Debug message to check if tool is used
-    return f"The sum of {a} and {b} is {a + b}"  # Return addition result
+    """Add two numbers and return the result"""
+    return f"The sum of {a} and {b} is {a + b}"
 
-# Define a greeting tool
 @tool
 def say_hello(name: str) -> str:
-    """Useful for greeting a user"""
-    print("Tool has been called.")  # Debug message
-    return f"Hello {name}, I hope you are well today"  # Return greeting message
+    """Greet the user by name"""
+    return f"Hello {name}, I hope you are well today"
 
-# Main function where program execution starts
-def main():
-    model = ChatOpenAI(temperature=0)  # Initialize model (0 = more accurate, less random)
-    tools = [calculator, say_hello]    # List of tools available to agent
+# Initialize agent once
+model = ChatOpenAI(temperature=0)
+tools = [calculator, say_hello]
+agent_executor = create_react_agent(model, tools)
 
-    # Create agent that can think (ReAct) and use tools
-    agent_executor = create_react_agent(model, tools)
+# API endpoint
+@app.post("/chat")
+def chat(req: ChatRequest):
+    user_input = req.message
 
-    # Display welcome messages
-    print("Welcome! I'm your PythonAI assistant. Type 'quit' to exit.")
-    print("You can ask me to perform calculations or chat with me.")
+    response_text = ""
 
-    # Infinite loop for continuous interaction
-    while True:
-        user_input = input("\nYou: ").strip()  # Take input from user
-
-        # Exit condition
-        if user_input == "quit":
-            break
-
-        print("\nAssistant: ", end="")  # Print assistant label
-
-        # Stream response from agent (chunk by chunk)
+    try:
         for chunk in agent_executor.stream(
-            {"messages": [HumanMessage(content=user_input)]}  # Send user input
+            {"messages": [HumanMessage(content=user_input)]}
         ):
-            # Check if response contains agent messages
             if "agent" in chunk and "messages" in chunk["agent"]:
                 for message in chunk["agent"]["messages"]:
-                    print(message.content, end="")  # Print response in real-time
+                    content = getattr(message, "content", "")
+                    
+                    if content and isinstance(content, str):
+                        response_text += content
 
-        print()  # Print newline after response
+        if not response_text:
+            response_text = "No response generated."
 
-# Entry point of the program
-if __name__ == "__main__":
-    main()  # Call main function
+        return {"response": response_text}
+
+    except Exception as e:
+        return {"response": f"Error: {str(e)}"}
